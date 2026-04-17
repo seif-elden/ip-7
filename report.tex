@@ -1,0 +1,334 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{titling}
+
+% Code listing style
+\lstset{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    frame=single,
+    backgroundcolor=\color{gray!10},
+    keywordstyle=\color{blue},
+    stringstyle=\color{red!70!black},
+    commentstyle=\color{green!50!black},
+    numbers=left,
+    numberstyle=\tiny\color{gray},
+    tabsize=2
+}
+
+\lstdefinelanguage{JavaScript}{
+    keywords={const, let, var, function, return, if, else, async, await, require, module, exports, new, true, false, null},
+    sensitive=true,
+    comment=[l]{//},
+    morecomment=[s]{/*}{*/},
+    morestring=[b]',
+    morestring=[b]"
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{CSE341 -- Internet Programming}
+\lhead{Lab 7: Servers \& Node.js}
+\cfoot{\thepage}
+
+\title{
+    \vspace{-1cm}
+    \Large\textbf{Ain Shams University} \\
+    \large Faculty of Engineering \\
+    \large Computer and Systems Engineering Department \\
+    \vspace{0.5cm}
+    \LARGE\textbf{CSE341 -- Internet Programming} \\
+    \vspace{0.3cm}
+    \Large Lab 7: Mini-Twitter Backend (Node.js \& Express) \\
+    \vspace{0.5cm}
+}
+\author{Seif Eldeen Ibrahim - 22P0023}
+\date{Spring 2026}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{fancy}
+
+% --------------------------------------------------------
+\section{Introduction}
+This report documents the development of the backend server for the Mini-Twitter application, built using \textbf{Node.js} and \textbf{Express}. The lab introduces server-side JavaScript, Node.js concurrency via the Event Loop, and the Express framework for creating REST API endpoints. The backend replaces a Postman mock server and connects to the existing React frontend from the previous lab.
+
+% --------------------------------------------------------
+\section{Node.js Basics}
+Node.js runs JavaScript on the machine using the \textbf{V8 engine} (the same engine used in Google Chrome). Unlike the browser, Node.js has no DOM, but it provides APIs to interact with the file system, network, and more.
+
+\subsection{Synchronous File Read}
+\begin{lstlisting}[language=JavaScript, caption={Synchronous file read -- blocks execution until done}]
+const fs = require("fs");
+
+console.log("1. Starting to read file...");
+
+const data = fs.readFileSync("example.txt", "utf8");
+
+console.log("2. File contents:");
+console.log(data);
+
+console.log("3. Done!");
+\end{lstlisting}
+
+\subsection{Asynchronous File Read -- Callback}
+\begin{lstlisting}[language=JavaScript, caption={Async file read using a callback -- main thread stays free}]
+const fs = require("fs");
+
+console.log("1. Starting to read file...");
+
+fs.readFile("example.txt", "utf8", (err, data) => {
+  if (err) {
+    return console.log("Error:", err);
+  }
+  console.log("2. File contents:");
+  console.log(data);
+});
+
+console.log("3. Done!");
+\end{lstlisting}
+
+The output order is \texttt{1 -> 3 -> 2}, because \texttt{readFile} is non-blocking: Node delegates the I/O to \texttt{libuv} and continues executing the next line immediately.
+
+\subsection{Asynchronous File Read -- Async/Await}
+\begin{lstlisting}[language=JavaScript, caption={Async file read using async/await -- cleaner than callbacks}]
+const fs = require("fs/promises");
+
+async function run() {
+  try {
+    const data = await fs.readFile("example.txt", "utf8");
+    console.log("File contents:", data);
+  } catch (err) {
+    console.log("Error:", err);
+  }
+}
+
+run();
+\end{lstlisting}
+
+% --------------------------------------------------------
+\section{Node.js Concurrency \& The Event Loop}
+Node.js is \textbf{single-threaded}, but achieves concurrency through the \textbf{Event Loop}:
+\begin{itemize}
+    \item When Node reaches a blocking call (disk I/O, network request, timer), it does not block the main thread.
+    \item It delegates the operation to \texttt{libuv}, which uses OS-level multi-threading under the hood.
+    \item When \texttt{libuv} finishes, it places the callback on the event queue; the event loop picks it up and resumes execution.
+\end{itemize}
+This allows Node.js to handle thousands of concurrent requests despite running JavaScript on a single thread.
+
+% --------------------------------------------------------
+\section{Express Framework}
+
+\subsection{Installation}
+\begin{lstlisting}[language=bash, caption={Initialising a project and installing Express}]
+npm init -y
+npm install express
+\end{lstlisting}
+
+\subsection{Basic Express Server}
+\begin{lstlisting}[language=JavaScript, caption={Minimal Express server with a GET endpoint}]
+const express = require("express");
+const app = express();
+
+app.get("/", (req, res) => {
+  res.send("Hello from Express!");
+});
+
+app.listen(3000, () => {
+  console.log("Server running on http://localhost:3000");
+});
+\end{lstlisting}
+
+\subsection{URL Parameters}
+\begin{lstlisting}[language=JavaScript, caption={Accessing path parameters via req.params}]
+app.get("/users/:id", (req, res) => {
+  res.send(`User ID: ${req.params.id}`);
+});
+\end{lstlisting}
+
+\subsection{JSON Middleware and POST Requests}
+\begin{lstlisting}[language=JavaScript, caption={Parsing JSON request bodies with express.json()}]
+app.use(express.json());
+
+app.post("/users", (req, res) => {
+  console.log(req.body); // parsed JSON object
+  res.send("Received data");
+});
+\end{lstlisting}
+
+% --------------------------------------------------------
+\section{Mini-Twitter Backend}
+
+\subsection{Project Structure}
+\begin{verbatim}
+7/
+├── server/
+│   ├── server.js
+│   ├── package.json
+│   └── node_modules/
+└── mini-twitter/          (React frontend -- Lab 6)
+    └── src/
+        └── api/
+            └── api.js
+\end{verbatim}
+
+\subsection{Full Express Server}
+The server stores all posts and comments in JavaScript arrays in memory. CORS headers are added so the React frontend (running on a different port) can communicate with the server.
+
+\begin{lstlisting}[language=JavaScript, caption={server/server.js -- full backend implementation}]
+const express = require("express");
+const app = express();
+
+app.use(express.json());
+
+app.use((req, res, next) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  next();
+});
+
+const posts = [];
+let nextPostId = 1;
+
+// GET /posts -- return all posts
+app.get("/posts", (req, res) => {
+  res.json(posts);
+});
+
+// POST /posts -- create a new post
+app.post("/posts", (req, res) => {
+  const post = {
+    id: nextPostId++,
+    name: req.body["name"],
+    content: req.body["content"],
+    comments: [],
+  };
+  posts.push(post);
+  res.status(201).json(post);
+});
+
+// GET /posts/:id -- return a single post
+app.get("/posts/:id", (req, res) => {
+  const post = posts.find((p) => p.id === parseInt(req.params.id));
+  if (!post) return res.status(404).json({ error: "Post not found" });
+  const { comments, ...postData } = post;
+  res.json(postData);
+});
+
+// GET /posts/:id/comments -- return comments for a post
+app.get("/posts/:id/comments", (req, res) => {
+  const post = posts.find((p) => p.id === parseInt(req.params.id));
+  if (!post) return res.status(404).json({ error: "Post not found" });
+  res.json(post.comments);
+});
+
+// POST /posts/:id/comments -- add a comment to a post
+app.post("/posts/:id/comments", (req, res) => {
+  const post = posts.find((p) => p.id === parseInt(req.params.id));
+  if (!post) return res.status(404).json({ error: "Post not found" });
+  const comment = { comment: req.body["comment"] };
+  post.comments.push(comment);
+  res.status(201).json(comment);
+});
+
+app.listen(3000, () => {
+  console.log("Server running on http://localhost:3000");
+});
+\end{lstlisting}
+
+\subsection{Frontend API Implementation}
+The React frontend's API functions were updated to call the local Express server instead of the Postman mock server.
+
+\begin{lstlisting}[language=JavaScript, caption={mini-twitter/src/api/api.js -- all four API functions implemented}]
+const SERVER_URL = "http://localhost:3000";
+
+export const getAllPosts = async () => {
+  try {
+    const response = await fetch(`${SERVER_URL}/posts`);
+    if (!response.ok) throw new Error("Failed to fetch posts");
+    return await response.json();
+  } catch (err) {
+    console.error("getAllPosts error:", err);
+    return [];
+  }
+};
+
+export const getPostDetails = async (postId) => {
+  try {
+    const [postRes, commentsRes] = await Promise.all([
+      fetch(`${SERVER_URL}/posts/${postId}`),
+      fetch(`${SERVER_URL}/posts/${postId}/comments`),
+    ]);
+    if (!postRes.ok) throw new Error("Failed to fetch post");
+    if (!commentsRes.ok) throw new Error("Failed to fetch comments");
+    const post = await postRes.json();
+    const comments = await commentsRes.json();
+    return { post, comments };
+  } catch (err) {
+    console.error("getPostDetails error:", err);
+    return { post: null, comments: [] };
+  }
+};
+
+export const createNewPost = async (newPostData) => {
+  try {
+    const response = await fetch(`${SERVER_URL}/posts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(newPostData),
+    });
+    if (!response.ok) throw new Error("Failed to create post");
+    return await response.json();
+  } catch (err) {
+    console.error("createNewPost error:", err);
+  }
+};
+
+export const createNewComment = async (postId, newCommentData) => {
+  try {
+    const response = await fetch(
+      `${SERVER_URL}/posts/${postId}/comments`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newCommentData),
+      }
+    );
+    if (!response.ok) throw new Error("Failed to create comment");
+    return await response.json();
+  } catch (err) {
+    console.error("createNewComment error:", err);
+  }
+};
+\end{lstlisting}
+
+% --------------------------------------------------------
+\section{REST API Summary}
+
+The following endpoints are exposed by the Express server:
+
+\begin{center}
+\begin{tabular}{|l|l|l|}
+\hline
+\textbf{Method} & \textbf{Endpoint} & \textbf{Description} \\
+\hline
+GET  & \texttt{/posts}                    & Retrieve all posts \\
+POST & \texttt{/posts}                    & Create a new post \\
+GET  & \texttt{/posts/:id}               & Retrieve a single post \\
+GET  & \texttt{/posts/:id/comments}      & Retrieve comments for a post \\
+POST & \texttt{/posts/:id/comments}      & Add a comment to a post \\
+\hline
+\end{tabular}
+\end{center}
+
+% --------------------------------------------------------
+\section{Conclusion}
+This lab introduced server-side JavaScript using Node.js and Express. The Event Loop model was explored to understand how Node achieves concurrency without multi-threading. A full REST API backend was built for the Mini-Twitter application, implementing all five endpoints using in-memory JavaScript arrays for storage. The React frontend was updated to consume this local backend, replacing the Postman mock server and completing the client-server connection.
+
+\end{document}
